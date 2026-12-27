@@ -5,6 +5,7 @@
 #include "settings.h"
 
 #include <algorithm>
+#include <cstring>
 #include <string>
 
 #include <esp_err.h>
@@ -19,6 +20,114 @@ LV_FONT_DECLARE(BUILTIN_TEXT_FONT);
 LV_FONT_DECLARE(BUILTIN_ICON_FONT);
 LV_FONT_DECLARE(font_material_symbols_30_1);
 LV_FONT_DECLARE(font_noto_emoji_30_1);
+
+// Obiekty animowanej twarzy (duże oczy i buźka na 128x64)
+static lv_obj_t* face_canvas_ = nullptr;
+static lv_obj_t* left_eye_ = nullptr;
+static lv_obj_t* right_eye_ = nullptr;
+static lv_obj_t* left_pupil_ = nullptr;
+static lv_obj_t* right_pupil_ = nullptr;
+static lv_obj_t* mouth_arc_ = nullptr;
+static lv_timer_t* blink_timer_ = nullptr;
+static bool is_blinking_ = false;
+static bool face_active_ = false;
+
+static void UpdateFaceExpression(const char* emotion) {
+    if (!face_canvas_ || !left_eye_ || !right_eye_ || !mouth_arc_) return;
+
+    // Domyślne wymiary oczu (neutralne)
+    int eye_w = 28;
+    int eye_h = 30;
+    int eye_y = 6;
+    int mouth_w = 34;
+    int mouth_h = 16;
+    int mouth_y = 42;
+    int start_angle = 20;
+    int end_angle = 160;
+
+    if (emotion != nullptr) {
+        if (strcmp(emotion, "happy") == 0 || strcmp(emotion, "laughing") == 0 || strcmp(emotion, "loving") == 0) {
+            eye_h = 24;
+            eye_y = 8;
+            start_angle = 10;
+            end_angle = 170;
+            mouth_h = 20;
+        } else if (strcmp(emotion, "sad") == 0 || strcmp(emotion, "crying") == 0) {
+            eye_h = 22;
+            eye_y = 12;
+            start_angle = 200;
+            end_angle = 340;
+            mouth_y = 46;
+        } else if (strcmp(emotion, "angry") == 0) {
+            eye_h = 18;
+            eye_y = 14;
+            start_angle = 200;
+            end_angle = 340;
+            mouth_w = 28;
+            mouth_y = 46;
+        } else if (strcmp(emotion, "surprised") == 0 || strcmp(emotion, "shocked") == 0) {
+            eye_w = 30;
+            eye_h = 34;
+            eye_y = 4;
+            mouth_w = 18;
+            mouth_h = 18;
+            start_angle = 0;
+            end_angle = 360;
+        } else if (strcmp(emotion, "thinking") == 0) {
+            eye_h = 24;
+            start_angle = 175;
+            end_angle = 185;
+            mouth_w = 24;
+        } else if (strcmp(emotion, "sleepy") == 0) {
+            eye_h = 6;
+            eye_y = 20;
+            mouth_w = 16;
+            mouth_h = 12;
+            start_angle = 0;
+            end_angle = 360;
+        }
+    }
+
+    lv_obj_set_size(left_eye_, eye_w, eye_h);
+    lv_obj_set_size(right_eye_, eye_w, eye_h);
+    lv_obj_set_pos(left_eye_, 24, eye_y);
+    lv_obj_set_pos(right_eye_, 76, eye_y);
+
+    if (left_pupil_ && right_pupil_) {
+        if (eye_h > 14) {
+            lv_obj_remove_flag(left_pupil_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(right_pupil_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_center(left_pupil_);
+            lv_obj_center(right_pupil_);
+        } else {
+            lv_obj_add_flag(left_pupil_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(right_pupil_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    lv_obj_set_size(mouth_arc_, mouth_w, mouth_h);
+    lv_obj_align(mouth_arc_, LV_ALIGN_TOP_MID, 0, mouth_y);
+    lv_arc_set_bg_angles(mouth_arc_, start_angle, end_angle);
+}
+
+static void BlinkTimerCb(lv_timer_t* timer) {
+    if (!face_active_ || !left_eye_ || !right_eye_) return;
+    if (!is_blinking_) {
+        is_blinking_ = true;
+        lv_obj_set_height(left_eye_, 4);
+        lv_obj_set_height(right_eye_, 4);
+        if (left_pupil_) lv_obj_add_flag(left_pupil_, LV_OBJ_FLAG_HIDDEN);
+        if (right_pupil_) lv_obj_add_flag(right_pupil_, LV_OBJ_FLAG_HIDDEN);
+        lv_timer_set_period(timer, 150);
+    } else {
+        is_blinking_ = false;
+        lv_obj_set_height(left_eye_, 30);
+        lv_obj_set_height(right_eye_, 30);
+        if (left_pupil_) lv_obj_remove_flag(left_pupil_, LV_OBJ_FLAG_HIDDEN);
+        if (right_pupil_) lv_obj_remove_flag(right_pupil_, LV_OBJ_FLAG_HIDDEN);
+        lv_timer_set_period(timer, 3500);
+    }
+}
 
 OledDisplay::OledDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel,
                          int width, int height, bool mirror_x, bool mirror_y)
@@ -82,19 +191,15 @@ OledDisplay::OledDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handl
         ESP_LOGE(TAG, "Failed to add display");
         return;
     }
-
-    // Note: SetupUI() should be called by Application::Initialize(), not in constructor
-    // to ensure lvgl objects are created after the display is fully initialized.
 }
 
 void OledDisplay::SetupUI() {
-    // Prevent duplicate calls - if already called, return early
     if (setup_ui_called_) {
         ESP_LOGW(TAG, "SetupUI() called multiple times, skipping duplicate call");
         return;
     }
 
-    Display::SetupUI();  // Mark SetupUI as called
+    Display::SetupUI();
     if (height_ == 64) {
         SetupUI_128x64();
     } else {
@@ -103,6 +208,14 @@ void OledDisplay::SetupUI() {
 }
 
 OledDisplay::~OledDisplay() {
+    if (blink_timer_ != nullptr) {
+        lv_timer_del(blink_timer_);
+        blink_timer_ = nullptr;
+    }
+    if (face_canvas_ != nullptr) {
+        lv_obj_del(face_canvas_);
+        face_canvas_ = nullptr;
+    }
     if (content_ != nullptr) {
         lv_obj_del(content_);
     }
@@ -148,25 +261,19 @@ void OledDisplay::Unlock() { lvgl_port_unlock(); }
 
 void OledDisplay::SetChatMessage(const char* role, const char* content) {
     DisplayLockGuard lock(this);
+    // Po zalogowaniu (gdy pojawia się rozmowa) przełączamy ekran na same duże oczy i buźkę
+    if (face_canvas_ != nullptr && !face_active_) {
+        face_active_ = true;
+        if (container_ != nullptr) lv_obj_add_flag(container_, LV_OBJ_FLAG_HIDDEN);
+        if (status_bar_ != nullptr) lv_obj_add_flag(status_bar_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(face_canvas_, LV_OBJ_FLAG_HIDDEN);
+    }
     if (chat_message_label_ == nullptr) {
         return;
     }
-
-    // Replace all newlines with spaces
     std::string content_str = content;
     std::replace(content_str.begin(), content_str.end(), '\n', ' ');
-
-    lv_anim_delete(chat_message_label_, nullptr);
-    if (content_right_ == nullptr) {
-        lv_label_set_text(chat_message_label_, content_str.c_str());
-    } else {
-        if (content == nullptr || content[0] == '\0') {
-            lv_obj_add_flag(content_right_, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_label_set_text(chat_message_label_, content_str.c_str());
-            lv_obj_remove_flag(content_right_, LV_OBJ_FLAG_HIDDEN);
-        }
-    }
+    lv_label_set_text(chat_message_label_, content_str.c_str());
 }
 
 void OledDisplay::RemoveChatMessage(const char* role, const char* content) {
@@ -174,17 +281,7 @@ void OledDisplay::RemoveChatMessage(const char* role, const char* content) {
     if (chat_message_label_ == nullptr || content == nullptr) {
         return;
     }
-    // OLED has one text slot and does not distinguish message roles.
-    std::string content_str = content;
-    std::replace(content_str.begin(), content_str.end(), '\n', ' ');
-    if (content_str != lv_label_get_text(chat_message_label_)) {
-        return;
-    }
-    lv_anim_delete(chat_message_label_, nullptr);
     lv_label_set_text(chat_message_label_, "");
-    if (content_right_ != nullptr) {
-        lv_obj_add_flag(content_right_, LV_OBJ_FLAG_HIDDEN);
-    }
 }
 
 void OledDisplay::SetupUI_128x64() {
@@ -199,7 +296,7 @@ void OledDisplay::SetupUI_128x64() {
     lv_obj_set_style_text_font(screen, text_font, 0);
     lv_obj_set_style_text_color(screen, lv_color_black(), 0);
 
-    /* Container */
+    /* Ekran startowy (Wi-Fi / kod parowania) */
     container_ = lv_obj_create(screen);
     lv_obj_set_size(container_, LV_HOR_RES, LV_VER_RES);
     lv_obj_set_flex_flow(container_, LV_FLEX_FLOW_COLUMN);
@@ -207,7 +304,6 @@ void OledDisplay::SetupUI_128x64() {
     lv_obj_set_style_border_width(container_, 0, 0);
     lv_obj_set_style_pad_row(container_, 0, 0);
 
-    /* Layer 1: Top bar - for status icons */
     top_bar_ = lv_obj_create(container_);
     lv_obj_set_size(top_bar_, LV_HOR_RES, 16);
     lv_obj_set_style_radius(top_bar_, 0, 0);
@@ -229,8 +325,6 @@ void OledDisplay::SetupUI_128x64() {
     lv_obj_set_style_border_width(right_icons, 0, 0);
     lv_obj_set_style_pad_all(right_icons, 0, 0);
     lv_obj_set_flex_flow(right_icons, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(right_icons, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER,
-                          LV_FLEX_ALIGN_CENTER);
 
     mute_label_ = lv_label_create(right_icons);
     lv_label_set_text(mute_label_, "");
@@ -240,16 +334,15 @@ void OledDisplay::SetupUI_128x64() {
     lv_label_set_text(battery_label_, "");
     lv_obj_set_style_text_font(battery_label_, icon_font, 0);
 
-    /* Layer 2: Status bar - for center text labels */
     status_bar_ = lv_obj_create(screen);
     lv_obj_set_size(status_bar_, LV_HOR_RES, 16);
     lv_obj_set_style_radius(status_bar_, 0, 0);
-    lv_obj_set_style_bg_opa(status_bar_, LV_OPA_TRANSP, 0);  // Transparent background
+    lv_obj_set_style_bg_opa(status_bar_, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(status_bar_, 0, 0);
     lv_obj_set_style_pad_all(status_bar_, 0, 0);
     lv_obj_set_scrollbar_mode(status_bar_, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_style_layout(status_bar_, LV_LAYOUT_NONE, 0);  // Use absolute positioning
-    lv_obj_align(status_bar_, LV_ALIGN_TOP_MID, 0, 0);        // Overlap with top_bar_
+    lv_obj_set_style_layout(status_bar_, LV_LAYOUT_NONE, 0);
+    lv_obj_align(status_bar_, LV_ALIGN_TOP_MID, 0, 0);
 
     notification_label_ = lv_label_create(status_bar_);
     lv_obj_set_width(notification_label_, LV_HOR_RES);
@@ -265,7 +358,6 @@ void OledDisplay::SetupUI_128x64() {
     lv_label_set_text(status_label_, Lang::Strings::INITIALIZING);
     lv_obj_align(status_label_, LV_ALIGN_CENTER, 0, 0);
 
-    /* Content */
     content_ = lv_obj_create(container_);
     lv_obj_set_scrollbar_mode(content_, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_radius(content_, 0, 0);
@@ -300,15 +392,6 @@ void OledDisplay::SetupUI_128x64() {
     lv_obj_set_width(chat_message_label_, width_ - 32);
     lv_obj_set_style_pad_top(chat_message_label_, 14, 0);
 
-    // Start scrolling subtitle after a delay
-    static lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_delay(&a, 1000);
-    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-    lv_obj_set_style_anim(chat_message_label_, &a, LV_PART_MAIN);
-    lv_obj_set_style_anim_duration(chat_message_label_, lv_anim_speed_clamped(60, 300, 60000),
-                                   LV_PART_MAIN);
-
     low_battery_popup_ = lv_obj_create(screen);
     lv_obj_set_scrollbar_mode(low_battery_popup_, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_size(low_battery_popup_, LV_HOR_RES * 0.9, text_font->line_height * 2);
@@ -320,40 +403,84 @@ void OledDisplay::SetupUI_128x64() {
     lv_obj_set_style_text_color(low_battery_label_, lv_color_white(), 0);
     lv_obj_center(low_battery_label_);
     lv_obj_add_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
+
+    /* Pełnoekranowa animowana twarz (duże oczy i buźka po zalogowaniu) */
+    face_canvas_ = lv_obj_create(screen);
+    lv_obj_set_size(face_canvas_, 128, 64);
+    lv_obj_set_pos(face_canvas_, 0, 0);
+    lv_obj_set_style_pad_all(face_canvas_, 0, 0);
+    lv_obj_set_style_border_width(face_canvas_, 0, 0);
+    lv_obj_set_style_radius(face_canvas_, 0, 0);
+    lv_obj_set_style_bg_color(face_canvas_, lv_color_white(), 0);
+    lv_obj_set_scrollbar_mode(face_canvas_, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(face_canvas_, LV_OBJ_FLAG_HIDDEN);
+
+    left_eye_ = lv_obj_create(face_canvas_);
+    lv_obj_set_size(left_eye_, 28, 30);
+    lv_obj_set_pos(left_eye_, 24, 6);
+    lv_obj_set_style_radius(left_eye_, 10, 0);
+    lv_obj_set_style_bg_color(left_eye_, lv_color_black(), 0);
+    lv_obj_set_style_border_width(left_eye_, 0, 0);
+    lv_obj_set_scrollbar_mode(left_eye_, LV_SCROLLBAR_MODE_OFF);
+
+    left_pupil_ = lv_obj_create(left_eye_);
+    lv_obj_set_size(left_pupil_, 8, 8);
+    lv_obj_set_style_radius(left_pupil_, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(left_pupil_, lv_color_white(), 0);
+    lv_obj_set_style_border_width(left_pupil_, 0, 0);
+    lv_obj_center(left_pupil_);
+
+    right_eye_ = lv_obj_create(face_canvas_);
+    lv_obj_set_size(right_eye_, 28, 30);
+    lv_obj_set_pos(right_eye_, 76, 6);
+    lv_obj_set_style_radius(right_eye_, 10, 0);
+    lv_obj_set_style_bg_color(right_eye_, lv_color_black(), 0);
+    lv_obj_set_style_border_width(right_eye_, 0, 0);
+    lv_obj_set_scrollbar_mode(right_eye_, LV_SCROLLBAR_MODE_OFF);
+
+    right_pupil_ = lv_obj_create(right_eye_);
+    lv_obj_set_size(right_pupil_, 8, 8);
+    lv_obj_set_style_radius(right_pupil_, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(right_pupil_, lv_color_white(), 0);
+    lv_obj_set_style_border_width(right_pupil_, 0, 0);
+    lv_obj_center(right_pupil_);
+
+    mouth_arc_ = lv_arc_create(face_canvas_);
+    lv_obj_set_size(mouth_arc_, 34, 16);
+    lv_obj_align(mouth_arc_, LV_ALIGN_TOP_MID, 0, 42);
+    lv_arc_set_bg_angles(mouth_arc_, 20, 160);
+    lv_arc_set_angles(mouth_arc_, 0, 0);
+    lv_obj_remove_style(mouth_arc_, nullptr, LV_PART_KNOB);
+    lv_obj_remove_style(mouth_arc_, nullptr, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(mouth_arc_, 3, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(mouth_arc_, lv_color_black(), LV_PART_MAIN);
+
+    blink_timer_ = lv_timer_create(BlinkTimerCb, 3500, nullptr);
 }
 
 void OledDisplay::SetupUI_128x32() {
     DisplayLockGuard lock(this);
-
     auto lvgl_theme = static_cast<LvglTheme*>(current_theme_);
     auto text_font = lvgl_theme->text_font()->font();
     auto icon_font = lvgl_theme->icon_font()->font();
     auto large_icon_font = lvgl_theme->large_icon_font()->font();
-
     auto screen = lv_screen_active();
     lv_obj_set_style_text_font(screen, text_font, 0);
-
-    /* Container */
     container_ = lv_obj_create(screen);
     lv_obj_set_size(container_, LV_HOR_RES, LV_VER_RES);
     lv_obj_set_flex_flow(container_, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_all(container_, 0, 0);
     lv_obj_set_style_border_width(container_, 0, 0);
     lv_obj_set_style_pad_column(container_, 0, 0);
-
-    /* Emotion label on the left side */
     content_ = lv_obj_create(container_);
     lv_obj_set_size(content_, 32, 32);
     lv_obj_set_style_pad_all(content_, 0, 0);
     lv_obj_set_style_border_width(content_, 0, 0);
     lv_obj_set_style_radius(content_, 0, 0);
-
     emotion_label_ = lv_label_create(content_);
     lv_obj_set_style_text_font(emotion_label_, large_icon_font, 0);
     lv_label_set_text(emotion_label_, MATERIAL_SYMBOLS_ROBOT_2);
     lv_obj_center(emotion_label_);
-
-    /* Right side */
     side_bar_ = lv_obj_create(container_);
     lv_obj_set_size(side_bar_, width_ - 32, 32);
     lv_obj_set_flex_flow(side_bar_, LV_FLEX_FLOW_COLUMN);
@@ -361,8 +488,6 @@ void OledDisplay::SetupUI_128x32() {
     lv_obj_set_style_border_width(side_bar_, 0, 0);
     lv_obj_set_style_radius(side_bar_, 0, 0);
     lv_obj_set_style_pad_row(side_bar_, 0, 0);
-
-    /* Status bar */
     status_bar_ = lv_obj_create(side_bar_);
     lv_obj_set_size(status_bar_, width_ - 32, 16);
     lv_obj_set_style_radius(status_bar_, 0, 0);
@@ -370,47 +495,44 @@ void OledDisplay::SetupUI_128x32() {
     lv_obj_set_style_pad_all(status_bar_, 0, 0);
     lv_obj_set_style_border_width(status_bar_, 0, 0);
     lv_obj_set_style_pad_column(status_bar_, 0, 0);
-
     status_label_ = lv_label_create(status_bar_);
     lv_obj_set_flex_grow(status_label_, 1);
     lv_obj_set_style_pad_left(status_label_, 2, 0);
     lv_label_set_text(status_label_, Lang::Strings::INITIALIZING);
-
     notification_label_ = lv_label_create(status_bar_);
     lv_obj_set_flex_grow(notification_label_, 1);
     lv_obj_set_style_pad_left(notification_label_, 2, 0);
     lv_label_set_text(notification_label_, "");
     lv_obj_add_flag(notification_label_, LV_OBJ_FLAG_HIDDEN);
-
     mute_label_ = lv_label_create(status_bar_);
     lv_label_set_text(mute_label_, "");
     lv_obj_set_style_text_font(mute_label_, icon_font, 0);
-
     network_label_ = lv_label_create(status_bar_);
     lv_label_set_text(network_label_, "");
     lv_obj_set_style_text_font(network_label_, icon_font, 0);
-
     battery_label_ = lv_label_create(status_bar_);
     lv_label_set_text(battery_label_, "");
     lv_obj_set_style_text_font(battery_label_, icon_font, 0);
-
     chat_message_label_ = lv_label_create(side_bar_);
     lv_obj_set_size(chat_message_label_, width_ - 32, LV_SIZE_CONTENT);
     lv_obj_set_style_pad_left(chat_message_label_, 2, 0);
     lv_label_set_long_mode(chat_message_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_label_set_text(chat_message_label_, "");
-
-    // Start scrolling subtitle after a delay
-    static lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_delay(&a, 1000);
-    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-    lv_obj_set_style_anim(chat_message_label_, &a, LV_PART_MAIN);
-    lv_obj_set_style_anim_duration(chat_message_label_, lv_anim_speed_clamped(60, 300, 60000),
-                                   LV_PART_MAIN);
 }
 
 bool OledDisplay::SetEmotion(const char* emotion) {
+    DisplayLockGuard lock(this);
+    if (face_canvas_ != nullptr) {
+        // Jeśli otrzymaliśmy emocję w trakcie pracy, przełączamy na dużą twarz i aktualizujemy mimikę
+        if (!face_active_ && emotion != nullptr && strcmp(emotion, "neutral") != 0) {
+            face_active_ = true;
+            if (container_ != nullptr) lv_obj_add_flag(container_, LV_OBJ_FLAG_HIDDEN);
+            if (status_bar_ != nullptr) lv_obj_add_flag(status_bar_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(face_canvas_, LV_OBJ_FLAG_HIDDEN);
+        }
+        UpdateFaceExpression(emotion);
+    }
+
     auto lvgl_theme = static_cast<LvglTheme*>(current_theme_);
     const char* utf8 = noto_emoji_get_utf8(emotion);
     const lv_font_t* emotion_font = lvgl_theme->emoji_font()->font();
@@ -418,7 +540,6 @@ bool OledDisplay::SetEmotion(const char* emotion) {
         utf8 = material_symbols_get_utf8(emotion);
         emotion_font = lvgl_theme->large_icon_font()->font();
     }
-    DisplayLockGuard lock(this);
     if (emotion_label_ == nullptr) {
         return false;
     }
@@ -427,8 +548,6 @@ bool OledDisplay::SetEmotion(const char* emotion) {
         lv_label_set_text(emotion_label_, utf8);
         return true;
     }
-    // Neither font has a glyph for this name, so what is shown is the neutral placeholder and
-    // not the emotion that was asked for.
     lv_obj_set_style_text_font(emotion_label_, lvgl_theme->emoji_font()->font(), 0);
     lv_label_set_text(emotion_label_, NOTO_EMOJI_NEUTRAL);
     return false;
@@ -436,19 +555,14 @@ bool OledDisplay::SetEmotion(const char* emotion) {
 
 void OledDisplay::SetTheme(Theme* theme) {
     DisplayLockGuard lock(this);
-
     auto lvgl_theme = static_cast<LvglTheme*>(theme);
     auto text_font = lvgl_theme->text_font()->font();
-
     auto screen = lv_screen_active();
     lv_obj_set_style_text_font(screen, text_font, 0);
 }
 
 void OledDisplay::SetPowerSaveMode(bool on) {
     if (panel_) {
-        // NVS key names are limited to 15 characters (NVS_KEY_NAME_MAX_SIZE
-        // includes the null terminator), so keep the key on a constant that
-        // refuses to compile if it ever outgrows the limit.
         static constexpr char kPowerSaveDisplayOffKey[] = "ps_display_off";
         static_assert(sizeof(kPowerSaveDisplayOffKey) <= NVS_KEY_NAME_MAX_SIZE,
                       "NVS key name must fit in 15 characters");
