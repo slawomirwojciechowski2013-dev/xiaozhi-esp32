@@ -1,0 +1,122 @@
+name: Test Kamery OV5640
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build_cam_test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install arduino-cli and ESP32 core
+        run: |
+          curl -fsSL https://githubusercontent.com | sh
+          ./bin/arduino-cli core update-index --additional-urls https://github.io
+          ./bin/arduino-cli core install esp32:esp32 --additional-urls https://github.io
+
+      - name: Create camera test sketch
+        run: |
+          mkdir -p camera_test
+          cat << 'EOF' > camera_test/camera_test.ino
+          #include "esp_camera.h"
+          #include <WiFi.h>
+
+          #define PWDN_GPIO_NUM  -1
+          #define RESET_GPIO_NUM -1
+          #define XCLK_GPIO_NUM  15
+          #define SIOD_GPIO_NUM  4
+          #define SIOC_GPIO_NUM  5
+          #define Y2_GPIO_NUM    11
+          #define Y3_GPIO_NUM    9
+          #define Y4_GPIO_NUM    8
+          #define Y5_GPIO_NUM    10
+          #define Y6_GPIO_NUM    12
+          #define Y7_GPIO_NUM    18
+          #define Y8_GPIO_NUM    17
+          #define Y9_GPIO_NUM    16
+          #define VSYNC_GPIO_NUM 6
+          #define HREF_GPIO_NUM  7
+          #define PCLK_GPIO_NUM  13
+
+          WiFiServer server(80);
+
+          void setup() {
+            Serial.begin(115200);
+            camera_config_t config;
+            config.ledc_channel = LEDC_CHANNEL_0;
+            config.ledc_timer = LEDC_TIMER_0;
+            config.pin_d0 = Y2_GPIO_NUM;
+            config.pin_d1 = Y3_GPIO_NUM;
+            config.pin_d2 = Y4_GPIO_NUM;
+            config.pin_d3 = Y5_GPIO_NUM;
+            config.pin_d4 = Y6_GPIO_NUM;
+            config.pin_d5 = Y7_GPIO_NUM;
+            config.pin_d6 = Y8_GPIO_NUM;
+            config.pin_d7 = Y9_GPIO_NUM;
+            config.pin_xclk = XCLK_GPIO_NUM;
+            config.pin_pclk = PCLK_GPIO_NUM;
+            config.pin_vsync = VSYNC_GPIO_NUM;
+            config.pin_href = HREF_GPIO_NUM;
+            config.pin_sccb_sda = SIOD_GPIO_NUM;
+            config.pin_sccb_scl = SIOC_GPIO_NUM;
+            config.pin_pwdn = PWDN_GPIO_NUM;
+            config.pin_reset = RESET_GPIO_NUM;
+            config.xclk_freq_hz = 20000000;
+            config.pixel_format = PIXFORMAT_JPEG;
+            config.frame_size = FRAMESIZE_VGA;
+            config.jpeg_quality = 12;
+            config.fb_count = 2;
+            config.fb_location = CAMERA_FB_IN_PSRAM;
+            config.grab_mode = CAMERA_GRAB_LATEST;
+
+            if (esp_camera_init(&config) != ESP_OK) {
+              Serial.println("BLAD: Kamera OV5640 nie zostala wykryta!");
+              return;
+            }
+            Serial.println("SUKCES: Kamera OV5640 dziala poprawnie!");
+
+            WiFi.softAP("ESP32-CAM-TEST");
+            Serial.print("Polacz sie z WiFi ESP32-CAM-TEST i wejdz na: http://");
+            Serial.println(WiFi.softAPIP());
+            server.begin();
+          }
+
+          void loop() {
+            WiFiClient client = server.available();
+            if (!client) return;
+            String req = client.readStringUntil('\r');
+            client.flush();
+            if (req.indexOf("GET /stream") >= 0) {
+              client.println("HTTP/1.1 200 OK");
+              client.println("Content-Type: multipart/x-mixed-replace; boundary=frame");
+              client.println();
+              while (client.connected()) {
+                camera_fb_t * fb = esp_camera_fb_get();
+                if (!fb) break;
+                client.println("--frame");
+                client.println("Content-Type: image/jpeg");
+                client.println("Content-Length: " + String(fb->len));
+                client.println();
+                client.write(fb->buf, fb->len);
+                client.println();
+                esp_camera_fb_return(fb);
+                delay(40);
+              }
+            } else {
+              client.println("HTTP/1.1 200 OK");
+              client.println("Content-Type: text/html");
+              client.println();
+              client.println("<html><body style='background:#111;color:#fff;text-align:center'><h2>Test kamery OV5640 (640x480)</h2><img src='/stream' style='max-width:100%'/></body></html>");
+            }
+            client.stop();
+          }
+          EOF
+
+      - name: Compile test binary
+        run: |
+          ./bin/arduino-cli compile --fqbn esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M --export-binaries camera_test
+
+      - name: Upload test artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: test_kamery_OV5640
+          path: camera_test/build/esp32.esp32.esp32s3/camera_test.ino.merged.bin
