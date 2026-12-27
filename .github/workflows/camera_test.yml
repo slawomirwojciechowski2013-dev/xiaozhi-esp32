@@ -10,6 +10,7 @@ jobs:
       image: espressif/idf:release-v6.1
     steps:
       - name: Create ESP-IDF camera test project
+        shell: bash
         run: |
           source "$IDF_PATH/export.sh"
           mkdir -p cam_test/main
@@ -137,6 +138,7 @@ jobs:
           EOF
 
       - name: Build camera test binary
+        shell: bash
         run: |
           source "$IDF_PATH/export.sh"
           cd cam_test
