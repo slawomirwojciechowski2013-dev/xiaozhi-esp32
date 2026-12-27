@@ -8,10 +8,7 @@
                 "camera_hmirror": false,
                 "camera_vflip": false
             },
-            "sdkconfig_append": [
-                "CONFIG_SR_WN_WN9_HIESP=n",
-                "CONFIG_SR_WN_WN9L_HEYGIGI_TTS3=y"
-            ]
+            "sdkconfig_append": []
         }
     ]
 }
