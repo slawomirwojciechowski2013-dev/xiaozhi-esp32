@@ -23,7 +23,19 @@ jobs:
         shell: bash
         run: |
           source "$IDF_PATH/export.sh"
-          python scripts/build.py bread-compact-wifi-s3cam --name bread-compact-wifi-s3cam
+          idf.py set-target esp32s3
+          cat << 'EOF' >> sdkconfig
+          CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_CAM=y
+          CONFIG_USE_AFE_WAKE_WORD=y
+          CONFIG_SR_WN_WN9L_HEYGIGI_TTS3=y
+          CONFIG_LANGUAGE_EN_US=y
+          CONFIG_XIAOZHI_CAMERA_MIRROR_CONFIGURED=y
+          CONFIG_XIAOZHI_CAMERA_HMIRROR=n
+          CONFIG_XIAOZHI_CAMERA_VFLIP=n
+          EOF
+          idf.py reconfigure
+          idf.py build
+          esptool.py --chip esp32s3 merge_bin -o build/merged-binary.bin @build/flash_args
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
