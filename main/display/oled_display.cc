@@ -42,7 +42,7 @@ static void DrawAlmondEye(lv_obj_t* canvas, int open_h, int look_x) {
         // Zamknięta powieka (cienka linia)
         for (int x = 14; x < 114; x++) {
             lv_canvas_set_px(canvas, x, 32, lv_color_black(), LV_OPA_COVER);
-            lv_canvas_set_px(canvas, y, 33, lv_color_black(), LV_OPA_COVER);
+            lv_canvas_set_px(canvas, x, 33, lv_color_black(), LV_OPA_COVER);
         }
         return;
     }
@@ -58,7 +58,7 @@ static void DrawAlmondEye(lv_obj_t* canvas, int open_h, int look_x) {
             int dy_p = y - cy;
             // Ciemna źrenica w środku (promień 11 px)
             if (dx_p * dx_p + dy_p * dy_p > 121) {
-                lv_canvas_set_px_color(canvas, x, y, lv_color_black());
+                lv_canvas_set_px(canvas, x, y, lv_color_black(), LV_OPA_COVER);
             }
         }
     }
