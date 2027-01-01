@@ -10,6 +10,9 @@ class OledDisplay : public LvglDisplay {
 private:
     esp_lcd_panel_io_handle_t panel_io_ = nullptr;
     esp_lcd_panel_handle_t panel_ = nullptr;
+    esp_lcd_panel_io_handle_t panel_io_right_ = nullptr;
+    esp_lcd_panel_handle_t panel_right_ = nullptr;
+    lv_display_t* display_right_ = nullptr;
 
     lv_obj_t* top_bar_ = nullptr;
     lv_obj_t* status_bar_ = nullptr;
@@ -29,7 +32,9 @@ private:
 
 public:
     OledDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel, int width,
-                int height, bool mirror_x, bool mirror_y);
+                int height, bool mirror_x, bool mirror_y,
+                esp_lcd_panel_io_handle_t panel_io_right = nullptr,
+                esp_lcd_panel_handle_t panel_right = nullptr);
     ~OledDisplay();
 
     virtual void SetupUI() override;
