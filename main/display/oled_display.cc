@@ -464,7 +464,7 @@ bool OledDisplay::SetEmotion(const char* emotion) {
             dual_active_ = true;
             if (container_ != nullptr) lv_obj_add_flag(container_, LV_OBJ_FLAG_HIDDEN);
             if (status_bar_ != nullptr) lv_obj_add_flag(status_bar_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(face_canvas_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(left_eye_screen_, LV_OBJ_FLAG_HIDDEN);
         }
         RenderBothEyes();
     }
