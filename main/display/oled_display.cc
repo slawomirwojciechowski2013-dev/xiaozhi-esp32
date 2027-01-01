@@ -21,101 +21,71 @@ LV_FONT_DECLARE(BUILTIN_ICON_FONT);
 LV_FONT_DECLARE(font_material_symbols_30_1);
 LV_FONT_DECLARE(font_noto_emoji_30_1);
 
-// Obiekty animowanej twarzy (duże oczy i buźka na 128x64)
-static lv_obj_t* face_canvas_ = nullptr;
-static lv_obj_t* left_eye_ = nullptr;
-static lv_obj_t* right_eye_ = nullptr;
-static lv_obj_t* left_pupil_ = nullptr;
-static lv_obj_t* right_pupil_ = nullptr;
-static lv_obj_t* mouth_arc_ = nullptr;
-static lv_timer_t* blink_timer_ = nullptr;
-static bool is_blinking_ = false;
-static bool face_active_ = false;
+// Dwa niezależne ekrany 128x64: oko w kształcie migdała/łezki bez buźki
+static lv_obj_t* left_eye_screen_ = nullptr;
+static lv_obj_t* right_eye_screen_ = nullptr;
+static lv_obj_t* left_canvas_ = nullptr;
+static lv_obj_t* right_canvas_ = nullptr;
+static uint8_t left_buf_[LV_CANVAS_BUF_SIZE(128, 64, 1, 1)];
+static uint8_t right_buf_[LV_CANVAS_BUF_SIZE(128, 64, 1, 1)];
+static lv_timer_t* anim_timer_ = nullptr;
 
-static void UpdateFaceExpression(const char* emotion) {
-    if (!face_canvas_ || !left_eye_ || !right_eye_ || !mouth_arc_) return;
+static int cur_open_ = 24;   // otwarcie powieki (0..26)
+static int cur_look_x_ = 0;  // ruch źrenicy w poziomie
+static int tick_cnt_ = 0;
+static bool dual_active_ = false;
 
-    // Domyślne wymiary oczu (neutralne)
-    int eye_w = 28;
-    int eye_h = 30;
-    int eye_y = 6;
-    int mouth_w = 34;
-    int mouth_h = 16;
-    int mouth_y = 42;
-    int start_angle = 20;
-    int end_angle = 160;
-
-    if (emotion != nullptr) {
-        if (strcmp(emotion, "happy") == 0 || strcmp(emotion, "laughing") == 0 || strcmp(emotion, "loving") == 0) {
-            eye_h = 24;
-            eye_y = 8;
-            start_angle = 10;
-            end_angle = 170;
-            mouth_h = 20;
-        } else if (strcmp(emotion, "sad") == 0 || strcmp(emotion, "crying") == 0) {
-            eye_h = 22;
-            eye_y = 12;
-            start_angle = 200;
-            end_angle = 340;
-            mouth_y = 46;
-        } else if (strcmp(emotion, "angry") == 0) {
-            eye_h = 18;
-            eye_y = 14;
-            start_angle = 200;
-            end_angle = 340;
-            mouth_w = 28;
-            mouth_y = 46;
-        } else if (strcmp(emotion, "surprised") == 0 || strcmp(emotion, "shocked") == 0) {
-            eye_w = 30;
-            eye_h = 34;
-            eye_y = 4;
-            mouth_w = 18;
-            mouth_h = 18;
-            start_angle = 0;
-            end_angle = 360;
-        } else if (strcmp(emotion, "thinking") == 0) {
-            eye_h = 24;
-            start_angle = 175;
-            end_angle = 185;
-            mouth_w = 24;
-        } else if (strcmp(emotion, "sleepy") == 0) {
-            eye_h = 6;
-            eye_y = 20;
-            mouth_w = 16;
-            mouth_h = 12;
-            start_angle = 0;
-            end_angle = 360;
+static void DrawAlmondEye(lv_obj_t* canvas, int open_h, int look_x) {
+    if (!canvas) return;
+    lv_canvas_fill_bg(canvas, lv_color_white(), LV_OPA_COVER); // czarne tło OLED
+    if (open_h <= 2) {
+        // Zamknięta powieka (cienka linia)
+        for (int x = 14; x < 114; x++) {
+            lv_canvas_set_px(canvas, x, 32, lv_color_black(), LV_OPA_COVER);
+            lv_canvas_set_px(canvas, y, 33, lv_color_black(), LV_OPA_COVER);
+        }
+        return;
+    }
+    const int cx = 64, cy = 32, half_w = 50;
+    for (int x = cx - half_w; x <= cx + half_w; x++) {
+        float nx = (float)(x - cx) / (float)half_w;
+        // Krzywa migdała / łezki (ostre kąciki po bokach)
+        float arch = (1.0f - nx * nx);
+        int lim_y = (int)(open_h * arch * arch);
+        for (int dy = -lim_y; dy <= lim_y; dy++) {
+            int y = cy + dy;
+            int dx_p = x - (cx + look_x);
+            int dy_p = y - cy;
+            // Ciemna źrenica w środku (promień 11 px)
+            if (dx_p * dx_p + dy_p * dy_p > 121) {
+                lv_canvas_set_px_color(canvas, x, y, lv_color_black());
+            }
         }
     }
-
-    lv_obj_set_size(left_eye_, eye_w, eye_h);
-    lv_obj_set_size(right_eye_, eye_w, eye_h);
-    lv_obj_set_pos(left_eye_, 24, eye_y);
-    lv_obj_set_pos(right_eye_, 76, eye_y);
-
-    if (left_pupil_ && right_pupil_) {
-        if (eye_h > 14) {
-            lv_obj_remove_flag(left_pupil_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(right_pupil_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_center(left_pupil_);
-            lv_obj_center(right_pupil_);
-        } else {
-            lv_obj_add_flag(left_pupil_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(right_pupil_, LV_OBJ_FLAG_HIDDEN);
-        }
-    }
-
-    lv_obj_set_size(mouth_arc_, mouth_w, mouth_h);
-    lv_obj_align(mouth_arc_, LV_ALIGN_TOP_MID, 0, mouth_y);
-    lv_arc_set_bg_angles(mouth_arc_, start_angle, end_angle);
 }
 
-static void BlinkTimerCb(lv_timer_t* timer) {
-    if (!face_active_ || !left_eye_ || !right_eye_) return;
-    if (!is_blinking_) {
-        is_blinking_ = true;
-        lv_obj_set_height(left_eye_, 4);
-        lv_obj_set_height(right_eye_, 4);
+static void RenderBothEyes() {
+    DrawAlmondEye(left_canvas_, cur_open_, cur_look_x_);
+    DrawAlmondEye(right_canvas_, cur_open_, cur_look_x_);
+}
+
+static void EyeAnimCb(lv_timer_t* t) {
+    if (!dual_active_) return;
+    tick_cnt_++;
+    if (tick_cnt_ % 24 == 0) {
+        cur_open_ = 1; // mrugnięcie
+        RenderBothEyes();
+        lv_timer_set_period(t, 130);
+    } else {
+        cur_open_ = 24;
+        if (tick_cnt_ % 15 == 0) {
+            int dirs[] = {-12, 0, 12, 0};
+            cur_look_x_ = dirs[(tick_cnt_ / 15) % 4];
+        }
+        RenderBothEyes();
+        lv_timer_set_period(t, 150);
+    }
+}
         if (left_pupil_) lv_obj_add_flag(left_pupil_, LV_OBJ_FLAG_HIDDEN);
         if (right_pupil_) lv_obj_add_flag(right_pupil_, LV_OBJ_FLAG_HIDDEN);
         lv_timer_set_period(timer, 150);
@@ -130,7 +100,8 @@ static void BlinkTimerCb(lv_timer_t* timer) {
 }
 
 OledDisplay::OledDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel,
-                         int width, int height, bool mirror_x, bool mirror_y)
+                         int width, int height, bool mirror_x, bool mirror_y,
+                         esp_lcd_panel_io_handle_t io2, esp_lcd_panel_handle_t p2)
     : panel_io_(panel_io), panel_(panel) {
     width_ = width;
     height_ = height;
@@ -191,6 +162,14 @@ OledDisplay::OledDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handl
         ESP_LOGE(TAG, "Failed to add display");
         return;
     }
+    panel_io_right_ = io2;
+    panel_right_ = p2;
+    if (panel_right_ != nullptr) {
+        lvgl_port_display_cfg_t cfg2 = display_cfg;
+        cfg2.io_handle = panel_io_right_;
+        cfg2.panel_handle = panel_right_;
+        display_right_ = lvgl_port_add_disp(&cfg2);
+    }    
 }
 
 void OledDisplay::SetupUI() {
@@ -208,13 +187,13 @@ void OledDisplay::SetupUI() {
 }
 
 OledDisplay::~OledDisplay() {
-    if (blink_timer_ != nullptr) {
-        lv_timer_del(blink_timer_);
-        blink_timer_ = nullptr;
+    if (anim_timer_ != nullptr) {
+        lv_timer_del(anim_timer_);
+        anim_timer_ = nullptr;
     }
-    if (face_canvas_ != nullptr) {
-        lv_obj_del(face_canvas_);
-        face_canvas_ = nullptr;
+    if (left_eye_screen_ != nullptr) {
+        lv_obj_del(left_eye_screen_);
+        left_eye_screen_ = nullptr;
     }
     if (content_ != nullptr) {
         lv_obj_del(content_);
@@ -262,11 +241,11 @@ void OledDisplay::Unlock() { lvgl_port_unlock(); }
 void OledDisplay::SetChatMessage(const char* role, const char* content) {
     DisplayLockGuard lock(this);
     // Po zalogowaniu (gdy pojawia się rozmowa) przełączamy ekran na same duże oczy i buźkę
-    if (face_canvas_ != nullptr && !face_active_) {
-        face_active_ = true;
+    if (left_eye_screen_ != nullptr && !dual_active_) {
+        dual_active_ = true;
         if (container_ != nullptr) lv_obj_add_flag(container_, LV_OBJ_FLAG_HIDDEN);
         if (status_bar_ != nullptr) lv_obj_add_flag(status_bar_, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(face_canvas_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(left_eye_screen_, LV_OBJ_FLAG_HIDDEN);
     }
     if (chat_message_label_ == nullptr) {
         return;
@@ -522,15 +501,15 @@ void OledDisplay::SetupUI_128x32() {
 
 bool OledDisplay::SetEmotion(const char* emotion) {
     DisplayLockGuard lock(this);
-    if (face_canvas_ != nullptr) {
+    if (left_eye_screen_ != nullptr) {
         // Jeśli otrzymaliśmy emocję w trakcie pracy, przełączamy na dużą twarz i aktualizujemy mimikę
-        if (!face_active_ && emotion != nullptr && strcmp(emotion, "neutral") != 0) {
-            face_active_ = true;
+        if (!dual_active_ && emotion != nullptr && strcmp(emotion, "neutral") != 0) {
+            dual_active_ = true;
             if (container_ != nullptr) lv_obj_add_flag(container_, LV_OBJ_FLAG_HIDDEN);
             if (status_bar_ != nullptr) lv_obj_add_flag(status_bar_, LV_OBJ_FLAG_HIDDEN);
             lv_obj_remove_flag(face_canvas_, LV_OBJ_FLAG_HIDDEN);
         }
-        UpdateFaceExpression(emotion);
+        RenderBothEyes();
     }
 
     auto lvgl_theme = static_cast<LvglTheme*>(current_theme_);
