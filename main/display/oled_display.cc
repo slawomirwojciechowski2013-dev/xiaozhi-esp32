@@ -23,7 +23,6 @@ LV_FONT_DECLARE(font_noto_emoji_30_1);
 
 // Dwa niezależne ekrany 128x64: oko w kształcie migdała/łezki bez buźki
 static lv_obj_t* left_eye_screen_ = nullptr;
-static lv_obj_t* right_eye_screen_ = nullptr;
 static lv_obj_t* left_canvas_ = nullptr;
 static lv_obj_t* right_canvas_ = nullptr;
 static uint8_t left_buf_[LV_CANVAS_BUF_SIZE(128, 64, 1, 1)];
@@ -379,15 +378,14 @@ void OledDisplay::SetupUI_128x64() {
 
     left_canvas_ = lv_canvas_create(left_eye_screen_);
     lv_canvas_set_buffer(left_canvas_, left_buf_, 128, 64, LV_COLOR_FORMAT_I1);
-    lv_canvas_set_palette(left_canvas_, 0, lv_color_white());
-    lv_canvas_set_palette(left_canvas_, 1, lv_color_black());
-
+    lv_canvas_set_palette(left_canvas_, 0, lv_color_to_32(lv_color_white(), LV_OPA_COVER));
+    lv_canvas_set_palette(left_canvas_, 1, lv_color_to_32(lv_color_black(), LV_OPA_COVER));
     if (display_right_ != nullptr) {
         auto r_scr = lv_display_get_screen_active(display_right_);
         right_canvas_ = lv_canvas_create(r_scr);
         lv_canvas_set_buffer(right_canvas_, right_buf_, 128, 64, LV_COLOR_FORMAT_I1);
-        lv_canvas_set_palette(right_canvas_, 0, lv_color_white());
-        lv_canvas_set_palette(right_canvas_, 1, lv_color_black());
+        lv_canvas_set_palette(right_canvas_, 0, lv_color_to_32(lv_color_white(), LV_OPA_COVER));
+        lv_canvas_set_palette(right_canvas_, 1, lv_color_to_32(lv_color_black(), LV_OPA_COVER));
         lv_canvas_fill_bg(right_canvas_, lv_color_white(), LV_OPA_COVER);
     }
     RenderBothEyes();
