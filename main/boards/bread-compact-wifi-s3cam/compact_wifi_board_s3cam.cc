@@ -22,6 +22,8 @@ private:
     i2c_master_bus_handle_t display_i2c_bus_;
     esp_lcd_panel_io_handle_t panel_io_ = nullptr;
     esp_lcd_panel_handle_t panel_ = nullptr;
+    esp_lcd_panel_io_handle_t panel_io_right_ = nullptr;
+    esp_lcd_panel_handle_t panel_right_ = nullptr;
     Display* display_ = nullptr;
     Button boot_button_;
     Esp32Camera* camera_ = nullptr;
@@ -38,6 +40,7 @@ private:
     }
 
     void InitializeSsd1306Display() {
+        // 1. Lewy ekran (adres 0x3C)
         esp_lcd_panel_io_i2c_config_t io_config = {};
         io_config.dev_addr = 0x3C;
         io_config.control_phase_bytes = 1;
@@ -49,7 +52,7 @@ private:
 
         ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(display_i2c_bus_, &io_config, &panel_io_));
 
-        ESP_LOGI(TAG, "Install SSD1306 driver");
+        ESP_LOGI(TAG, "Install SSD1306 driver (Left Eye 0x3C)");
         esp_lcd_panel_dev_config_t panel_config = {};
         panel_config.reset_gpio_num = GPIO_NUM_NC;
         panel_config.bits_per_pixel = 1;
@@ -63,7 +66,26 @@ private:
         ESP_ERROR_CHECK(esp_lcd_panel_init(panel_));
         ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_, true));
 
-        display_ = new OledDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
+        // 2. Prawy ekran (adres 0x3D - opcjonalny, uruchomi się gdy zostanie podłączony)
+        esp_lcd_panel_io_i2c_config_t io_config_right = io_config;
+        io_config_right.dev_addr = 0x3D;
+        if (esp_lcd_new_panel_io_i2c(display_i2c_bus_, &io_config_right, &panel_io_right_) == ESP_OK) {
+            if (esp_lcd_new_panel_ssd1306(panel_io_right_, &panel_config, &panel_right_) == ESP_OK) {
+                if (esp_lcd_panel_reset(panel_right_) == ESP_OK &&
+                    esp_lcd_panel_init(panel_right_) == ESP_OK &&
+                    esp_lcd_panel_disp_on_off(panel_right_, true) == ESP_OK) {
+                    ESP_LOGI(TAG, "Install SSD1306 driver (Right Eye 0x3D) OK");
+                } else {
+                    ESP_LOGW(TAG, "Right OLED (0x3D) not detected, continuing with Left OLED only");
+                    esp_lcd_panel_del(panel_right_);
+                    panel_right_ = nullptr;
+                    esp_lcd_panel_io_del(panel_io_right_);
+                    panel_io_right_ = nullptr;
+                }
+            }
+        }
+
+        display_ = new OledDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, panel_io_right_, panel_right_);
     }
 
     void InitializeCamera() {
@@ -87,22 +109,21 @@ private:
         config.pin_reset = CAMERA_PIN_RESET;
         config.xclk_freq_hz = XCLK_FREQ_HZ;
         config.pixel_format = PIXFORMAT_RGB565;
-        config.frame_size = FRAMESIZE_VGA; // 640x480 z binningiem pikseli
+        config.frame_size = FRAMESIZE_VGA;
         config.jpeg_quality = 12;
         config.fb_count = 1;
         config.fb_location = CAMERA_FB_IN_PSRAM;
         config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
         camera_ = new Esp32Camera(config);
 
-        // Optymalizacja OV5640 do słabego światła bez pogorszenia jakości (brak nadmiernego szumu)
         sensor_t* s = esp_camera_sensor_get();
         if (s != nullptr) {
-            s->set_aec2(s, 1);                          // Zaawansowana automatyczna ekspozycja
-            s->set_gainceiling(s, GAINCEILING_8X);      // Bezpieczne podbicie czułości 8x bez ziarna
-            s->set_bpc(s, 1);                           // Korekcja czarnych pikseli
-            s->set_wpc(s, 1);                           // Korekcja białych pikseli (gorących)
-            s->set_lenc(s, 1);                          // Korekcja winietowania obiektywu
-            s->set_awb_gain(s, 1);                      // Automatyczny balans bieli
+            s->set_aec2(s, 1);
+            s->set_gainceiling(s, GAINCEILING_8X);
+            s->set_bpc(s, 1);
+            s->set_wpc(s, 1);
+            s->set_lenc(s, 1);
+            s->set_awb_gain(s, 1);
         }
     }
 
@@ -127,7 +148,7 @@ public:
     }
 
     virtual Led* GetLed() override {
-        static SingleLed led(BUILTIN_LED_GPIO);
+        static NoLed led;
         return &led;
     }
 
