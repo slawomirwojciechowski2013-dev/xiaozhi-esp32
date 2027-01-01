@@ -86,19 +86,7 @@ static void EyeAnimCb(lv_timer_t* t) {
         lv_timer_set_period(t, 150);
     }
 }
-        if (left_pupil_) lv_obj_add_flag(left_pupil_, LV_OBJ_FLAG_HIDDEN);
-        if (right_pupil_) lv_obj_add_flag(right_pupil_, LV_OBJ_FLAG_HIDDEN);
-        lv_timer_set_period(timer, 150);
-    } else {
-        is_blinking_ = false;
-        lv_obj_set_height(left_eye_, 30);
-        lv_obj_set_height(right_eye_, 30);
-        if (left_pupil_) lv_obj_remove_flag(left_pupil_, LV_OBJ_FLAG_HIDDEN);
-        if (right_pupil_) lv_obj_remove_flag(right_pupil_, LV_OBJ_FLAG_HIDDEN);
-        lv_timer_set_period(timer, 3500);
-    }
-}
-
+        
 OledDisplay::OledDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel,
                          int width, int height, bool mirror_x, bool mirror_y,
                          esp_lcd_panel_io_handle_t io2, esp_lcd_panel_handle_t p2)
