@@ -371,58 +371,27 @@ void OledDisplay::SetupUI_128x64() {
     lv_obj_center(low_battery_label_);
     lv_obj_add_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
 
-    /* Pełnoekranowa animowana twarz (duże oczy i buźka po zalogowaniu) */
-    face_canvas_ = lv_obj_create(screen);
-    lv_obj_set_size(face_canvas_, 128, 64);
-    lv_obj_set_pos(face_canvas_, 0, 0);
-    lv_obj_set_style_pad_all(face_canvas_, 0, 0);
-    lv_obj_set_style_border_width(face_canvas_, 0, 0);
-    lv_obj_set_style_radius(face_canvas_, 0, 0);
-    lv_obj_set_style_bg_color(face_canvas_, lv_color_white(), 0);
-    lv_obj_set_scrollbar_mode(face_canvas_, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_add_flag(face_canvas_, LV_OBJ_FLAG_HIDDEN);
+    left_eye_screen_ = lv_obj_create(screen);
+    lv_obj_set_size(left_eye_screen_, 128, 64);
+    lv_obj_set_style_pad_all(left_eye_screen_, 0, 0);
+    lv_obj_set_style_border_width(left_eye_screen_, 0, 0);
+    lv_obj_add_flag(left_eye_screen_, LV_OBJ_FLAG_HIDDEN);
 
-    left_eye_ = lv_obj_create(face_canvas_);
-    lv_obj_set_size(left_eye_, 28, 30);
-    lv_obj_set_pos(left_eye_, 24, 6);
-    lv_obj_set_style_radius(left_eye_, 10, 0);
-    lv_obj_set_style_bg_color(left_eye_, lv_color_black(), 0);
-    lv_obj_set_style_border_width(left_eye_, 0, 0);
-    lv_obj_set_scrollbar_mode(left_eye_, LV_SCROLLBAR_MODE_OFF);
+    left_canvas_ = lv_canvas_create(left_eye_screen_);
+    lv_canvas_set_buffer(left_canvas_, left_buf_, 128, 64, LV_COLOR_FORMAT_I1);
+    lv_canvas_set_palette(left_canvas_, 0, lv_color_white());
+    lv_canvas_set_palette(left_canvas_, 1, lv_color_black());
 
-    left_pupil_ = lv_obj_create(left_eye_);
-    lv_obj_set_size(left_pupil_, 8, 8);
-    lv_obj_set_style_radius(left_pupil_, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(left_pupil_, lv_color_white(), 0);
-    lv_obj_set_style_border_width(left_pupil_, 0, 0);
-    lv_obj_center(left_pupil_);
-
-    right_eye_ = lv_obj_create(face_canvas_);
-    lv_obj_set_size(right_eye_, 28, 30);
-    lv_obj_set_pos(right_eye_, 76, 6);
-    lv_obj_set_style_radius(right_eye_, 10, 0);
-    lv_obj_set_style_bg_color(right_eye_, lv_color_black(), 0);
-    lv_obj_set_style_border_width(right_eye_, 0, 0);
-    lv_obj_set_scrollbar_mode(right_eye_, LV_SCROLLBAR_MODE_OFF);
-
-    right_pupil_ = lv_obj_create(right_eye_);
-    lv_obj_set_size(right_pupil_, 8, 8);
-    lv_obj_set_style_radius(right_pupil_, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(right_pupil_, lv_color_white(), 0);
-    lv_obj_set_style_border_width(right_pupil_, 0, 0);
-    lv_obj_center(right_pupil_);
-
-    mouth_arc_ = lv_arc_create(face_canvas_);
-    lv_obj_set_size(mouth_arc_, 34, 16);
-    lv_obj_align(mouth_arc_, LV_ALIGN_TOP_MID, 0, 42);
-    lv_arc_set_bg_angles(mouth_arc_, 20, 160);
-    lv_arc_set_angles(mouth_arc_, 0, 0);
-    lv_obj_remove_style(mouth_arc_, nullptr, LV_PART_KNOB);
-    lv_obj_remove_style(mouth_arc_, nullptr, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_width(mouth_arc_, 3, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(mouth_arc_, lv_color_black(), LV_PART_MAIN);
-
-    blink_timer_ = lv_timer_create(BlinkTimerCb, 3500, nullptr);
+    if (display_right_ != nullptr) {
+        auto r_scr = lv_display_get_screen_active(display_right_);
+        right_canvas_ = lv_canvas_create(r_scr);
+        lv_canvas_set_buffer(right_canvas_, right_buf_, 128, 64, LV_COLOR_FORMAT_I1);
+        lv_canvas_set_palette(right_canvas_, 0, lv_color_white());
+        lv_canvas_set_palette(right_canvas_, 1, lv_color_black());
+        lv_canvas_fill_bg(right_canvas_, lv_color_white(), LV_OPA_COVER);
+    }
+    RenderBothEyes();
+    anim_timer_ = lv_timer_create(EyeAnimCb, 150, nullptr);
 }
 
 void OledDisplay::SetupUI_128x32() {
